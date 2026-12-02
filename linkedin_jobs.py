@@ -185,13 +185,39 @@ def _run_company(companies: list, email: str, save_csv: Callable) -> tuple[str, 
     work = _company_job_rows(companies)
     rows: list[dict[str, str]] = []
     total = len(work)
-    for idx, item in enumerate(work, start=1):
-        name = item["company"]
-        website = item["website"]
-        label = f"{name} ({website})" if website else name
-        _update_progress("company", idx, total, label)
-        logger.info("Company LinkedIn [%s/%s] %s", idx, total, label)
-        rows.append(find_company_linkedin(name, website, serper_api_key=api_key))
+    try:
+        for idx, item in enumerate(work, start=1):
+            name = item["company"]
+            website = item["website"]
+            label = f"{name} ({website})" if website else name
+            _update_progress("company", idx, total, label)
+            logger.info("Company LinkedIn [%s/%s] %s", idx, total, label)
+            try:
+                rows.append(find_company_linkedin(name, website, serper_api_key=api_key))
+            except Exception as exc:
+                # One bad company must not abort the whole batch.
+                logger.exception("Company LinkedIn lookup failed for %s; continuing", label)
+                rows.append(
+                    {
+                        "company": name,
+                        "website": website,
+                        "search_query": "",
+                        "linkedin_url": "",
+                        "status": f"error: {type(exc).__name__}",
+                        "source": "",
+                    }
+                )
+    except Exception:
+        # Unexpected failure outside the per-company guard: keep what finished.
+        if rows:
+            partial_path = save_csv(rows)
+            logger.error(
+                "Company LinkedIn job stopped after %s of %s; partial results saved to %s",
+                len(rows),
+                total,
+                partial_path,
+            )
+        raise
     path = save_csv(rows)
     found_ct = sum(1 for r in rows if r.get("linkedin_url"))
     website_ct = sum(1 for r in rows if r.get("source") == "website")

@@ -120,7 +120,10 @@ def extract_hrefs(html: str, base_url: str) -> list[str]:
         raw = (match.group("url") or "").strip()
         if not raw or raw.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
             continue
-        absolute = urljoin(base_url, raw)
+        try:
+            absolute = urljoin(base_url, raw)
+        except ValueError:
+            continue
         if absolute not in seen:
             seen.add(absolute)
             urls.append(absolute)
@@ -128,7 +131,10 @@ def extract_hrefs(html: str, base_url: str) -> list[str]:
 
 
 def _normalize_page_url(url: str) -> str:
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return url
     scheme = "https" if parsed.scheme in {"http", "https"} else parsed.scheme
     host = (parsed.netloc or "").lower()
     path = parsed.path or "/"
@@ -145,14 +151,20 @@ def _registrable_for_url(url: str) -> str:
 
 
 def _is_same_site(url: str, seed_registrable: str) -> bool:
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
     if parsed.scheme not in {"http", "https"}:
         return False
     return _registrable_for_url(url) == seed_registrable
 
 
 def _looks_like_html_page(url: str) -> bool:
-    path = urlparse(url).path.lower()
+    try:
+        path = urlparse(url).path.lower()
+    except ValueError:
+        return False
     if not path or path.endswith("/"):
         return True
     dot = path.rfind(".")
@@ -271,11 +283,19 @@ def crawl_website_for_company_linkedin(
         if not _is_same_site(final_url, seed_registrable):
             continue
         pages += 1
-        found = extract_company_linkedin_from_html(body)
+        try:
+            found = extract_company_linkedin_from_html(body)
+        except Exception as exc:
+            logger.warning("Could not scan %s for LinkedIn links: %s", final_url, exc)
+            found = None
         if found:
             logger.info("Found company LinkedIn on %s -> %s", final_url, found)
             return found, final_url
-        next_links = extract_hrefs(body, final_url)
+        try:
+            next_links = extract_hrefs(body, final_url)
+        except Exception as exc:
+            logger.warning("Could not follow links on %s: %s", final_url, exc)
+            continue
         next_links.sort(key=_link_priority)
         for link in next_links:
             if _normalize_page_url(link) in seen:

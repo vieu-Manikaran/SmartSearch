@@ -74,6 +74,49 @@ class CrawlTests(unittest.TestCase):
         found, _ = crawl_website_for_company_linkedin("https://none.test", fetch=fetch)
         self.assertIsNone(found)
 
+    def test_malformed_href_does_not_abort_crawl(self) -> None:
+        # Regression: urljoin raises ValueError("Invalid IPv6 URL") on this href.
+        pages = {
+            "https://acme.test": (
+                200,
+                "https://acme.test/",
+                '<a href="//[">bad</a><a href="/about">About</a>',
+            ),
+            "https://acme.test/about": (
+                200,
+                "https://acme.test/about",
+                '<a href="https://www.linkedin.com/company/acme">LinkedIn</a>',
+            ),
+        }
+
+        def fetch(url: str) -> tuple[int, str, str]:
+            return pages.get(url, (404, url, ""))
+
+        found, found_on = crawl_website_for_company_linkedin("acme.test", fetch=fetch)
+        self.assertEqual(found, "https://www.linkedin.com/company/acme")
+        self.assertEqual(found_on, "https://acme.test/about")
+
+    def test_page_scan_error_is_skipped(self) -> None:
+        pages = {
+            "https://acme.test": (200, "https://acme.test/", "<html>home</html>"),
+            "https://acme.test/about": (
+                200,
+                "https://acme.test/about",
+                '<a href="https://www.linkedin.com/company/acme">LinkedIn</a>',
+            ),
+        }
+
+        def fetch(url: str) -> tuple[int, str, str]:
+            return pages.get(url, (404, url, ""))
+
+        with patch(
+            "company_website_linkedin.extract_company_linkedin_from_html",
+            side_effect=[RuntimeError("boom"), "https://www.linkedin.com/company/acme"],
+        ), patch("company_website_linkedin.extract_hrefs", return_value=["https://acme.test/about"]):
+            found, found_on = crawl_website_for_company_linkedin("acme.test", fetch=fetch)
+        self.assertEqual(found, "https://www.linkedin.com/company/acme")
+        self.assertEqual(found_on, "https://acme.test/about")
+
 
 class ResolveTests(unittest.TestCase):
     def test_website_hit_skips_serper(self) -> None:
